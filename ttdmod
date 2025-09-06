@@ -1,0 +1,243 @@
+
+-- LocalScript (StarterPlayerScripts)
+
+local player = game.Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local camera = workspace.CurrentCamera
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+-- ==== Trạng thái ====
+local flying, highlightEnabled, noclipEnabled = false, true, false
+local speed, moveForward, moveSide, moveUp = 60, 0, 0, 0
+local controlFrame, flyBtn, hlBtn, noclipBtn
+
+-- ==== DRAG SUPPORT ====
+local function makeDraggable(frame)
+	local dragging, dragInput, dragStart, startPos
+	frame.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			dragStart = input.Position
+			startPos = frame.Position
+			input.Changed:Connect(function()
+				if input.UserInputState == Enum.UserInputState.End then dragging = false end
+			end)
+		end
+	end)
+	frame.InputChanged:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+			dragInput = input
+		end
+	end)
+	UserInputService.InputChanged:Connect(function(input)
+		if input == dragInput and dragging then
+			local delta = input.Position - dragStart
+			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X,
+				startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+		end
+	end)
+end
+
+-- ==== BAY ====
+local function startFly()
+	if flying then return end
+	flying = true
+	controlFrame.Visible = true
+	local hrp = character:WaitForChild("HumanoidRootPart")
+	hrp.CFrame = hrp.CFrame + Vector3.new(0,10,0)
+	humanoid.PlatformStand = true
+	local bv = Instance.new("BodyVelocity")
+	bv.MaxForce = Vector3.new(9e9,9e9,9e9)
+	bv.Parent = hrp
+	while flying and bv.Parent do
+		RunService.Heartbeat:Wait()
+		local cam = camera.CFrame
+		local dir = (cam.LookVector*moveForward) + (cam.RightVector*moveSide) + (Vector3.new(0,1,0) * moveUp)
+		bv.Velocity = dir.Magnitude>0 and dir.Unit*speed or Vector3.new(0,0,0)
+	end
+	bv:Destroy()
+	humanoid.PlatformStand = false
+end
+local function stopFly()
+	flying, moveForward, moveSide, moveUp = false, 0, 0, 0
+	controlFrame.Visible = false
+end
+
+-- ==== HIGHLIGHT ====
+local function applyHighlight(c)
+	if not highlightEnabled or c:FindFirstChild("PlayerHighlight") then return end
+	local hl=Instance.new("Highlight",c)
+	hl.Name="PlayerHighlight"
+	hl.FillColor=Color3.fromRGB(0,0,255)
+	hl.FillTransparency=0.7
+	hl.OutlineColor=Color3.fromRGB(0,0,255)
+end
+local function refreshHighlights()
+	for _,plr in ipairs(game.Players:GetPlayers()) do
+		if plr~=player and plr.Character then
+			local h = plr.Character:FindFirstChild("PlayerHighlight")
+			if h then h:Destroy() end
+			if highlightEnabled then applyHighlight(plr.Character) end
+		end
+	end
+end
+local function onPlayerAdded(p)
+	if p==player then return end
+	p.CharacterAdded:Connect(applyHighlight)
+	if p.Character then applyHighlight(p.Character) end
+end
+for _,plr in ipairs(game.Players:GetPlayers()) do if plr~=player then onPlayerAdded(plr) end end
+game.Players.PlayerAdded:Connect(onPlayerAdded)
+
+-- ==== NOCLIP ====
+local function setNoclip(state)
+	noclipEnabled = state
+	if not noclipEnabled then
+		for _,part in ipairs(character:GetDescendants()) do
+			if part:IsA("BasePart") then part.CanCollide = true end
+		end
+	end
+end
+task.spawn(function()
+	while true do
+		RunService.Heartbeat:Wait()
+		if noclipEnabled and character then
+			for _,part in ipairs(character:GetDescendants()) do
+				if part:IsA("BasePart") then part.CanCollide = false end
+			end
+		end
+	end
+end)
+
+-- ==== UI CHÍNH ====
+local function createUI()
+	if player.PlayerGui:FindFirstChild("ttdmodUI") then
+		player.PlayerGui.ttdmodUI:Destroy()
+	end
+	local gui = Instance.new("ScreenGui", player:WaitForChild("PlayerGui"))
+	gui.Name = "ttdmodUI"
+	local mainFrame = Instance.new("Frame",gui)
+	mainFrame.Size, mainFrame.Position = UDim2.new(0,200,0,160), UDim2.new(0.05,0,0.1,0)
+	mainFrame.BackgroundTransparency = 0.2
+	mainFrame.BorderSizePixel = 0
+	makeDraggable(mainFrame)
+	task.spawn(function()
+		local h = 0
+		while mainFrame.Parent do
+			mainFrame.BackgroundColor3 = Color3.fromHSV(h,1,1)
+			h = (h + 0.002) % 1
+			RunService.RenderStepped:Wait()
+		end
+	end)
+	local function createButton(parent,text,pos,size,callback)
+		local b = Instance.new("TextButton",parent)
+		b.Size, b.Position = size,pos
+		b.Text, b.BackgroundTransparency, b.TextTransparency = text,0.5,0.1
+		b.MouseButton1Click:Connect(callback)
+		return b
+	end
+	flyBtn = createButton(mainFrame,"ttdmod | Fly: OFF",UDim2.new(0,10,0,10),UDim2.new(0,180,0,40),function()
+		if flying then stopFly() flyBtn.Text="ttdmod | Fly: OFF" else startFly() flyBtn.Text="ttdmod | Fly: ON" end
+	end)
+	hlBtn = createButton(mainFrame,"Highlight: "..(highlightEnabled and "ON" or "OFF"),UDim2.new(0,10,0,60),UDim2.new(0,180,0,40),function()
+		highlightEnabled = not highlightEnabled
+		hlBtn.Text = "Highlight: "..(highlightEnabled and "ON" or "OFF")
+		refreshHighlights()
+	end)
+	noclipBtn = createButton(mainFrame,"Noclip: "..(noclipEnabled and "ON" or "OFF"),UDim2.new(0,10,0,110),UDim2.new(0,180,0,40),function()
+		setNoclip(not noclipEnabled)
+		noclipBtn.Text = "Noclip: "..(noclipEnabled and "ON" or "OFF")
+	end)
+	controlFrame = Instance.new("Frame",gui)
+	controlFrame.Size = UDim2.new(0,200,0,200)
+	controlFrame.Position = UDim2.new(0.02,0,0.6,0)
+	controlFrame.BackgroundTransparency = 1
+	controlFrame.Visible = flying
+	local function holdButton(txt,pos,onDown,onUp)
+		local b = Instance.new("TextButton",controlFrame)
+		b.Size, b.Position = UDim2.new(0,60,0,60), pos
+		b.Text = txt
+		b.BackgroundTransparency, b.TextTransparency = 0.5,0.1
+		b.MouseButton1Down:Connect(onDown)
+		b.MouseButton1Up:Connect(onUp)
+	end
+	holdButton("⬆️",UDim2.new(0.35,0,0,0),function()moveForward=1 end,function()moveForward=0 end)
+	holdButton("⬇️",UDim2.new(0.35,0,0.7,0),function()moveForward=-1 end,function()moveForward=0 end)
+	holdButton("⬅️",UDim2.new(0,0,0.35,0),function()moveSide=-1 end,function()moveSide=0 end)
+	holdButton("➡️",UDim2.new(0.7,0,0.35,0),function()moveSide=1 end,function()moveSide=0 end)
+end
+
+-- ==== KEYBINDS ====
+UserInputService.InputBegan:Connect(function(input, gpe)
+	if gpe then return end
+	local key = input.KeyCode
+	if key == Enum.KeyCode.F then
+		if flying then stopFly() flyBtn.Text="ttdmod | Fly: OFF" else startFly() flyBtn.Text="ttdmod | Fly: ON" end
+	elseif key == Enum.KeyCode.H then
+		highlightEnabled = not highlightEnabled
+		hlBtn.Text = "Highlight: "..(highlightEnabled and "ON" or "OFF")
+		refreshHighlights()
+	elseif key == Enum.KeyCode.N then
+		setNoclip(not noclipEnabled)
+		noclipBtn.Text = "Noclip: "..(noclipEnabled and "ON" or "OFF")
+	end
+	if key == Enum.KeyCode.W then moveForward = 1 end
+	if key == Enum.KeyCode.S then moveForward = -1 end
+	if key == Enum.KeyCode.A then moveSide = -1 end
+	if key == Enum.KeyCode.D then moveSide = 1 end
+	if key == Enum.KeyCode.Q then moveUp = -1 end
+	if key == Enum.KeyCode.E then moveUp = 1 end
+end)
+UserInputService.InputEnded:Connect(function(input, gpe)
+	if gpe then return end
+	local key = input.KeyCode
+	if key == Enum.KeyCode.W or key == Enum.KeyCode.S then moveForward = 0 end
+	if key == Enum.KeyCode.A or key == Enum.KeyCode.D then moveSide = 0 end
+	if key == Enum.KeyCode.Q or key == Enum.KeyCode.E then moveUp = 0 end
+end)
+
+-- ==== GET KEY ====
+local function createKeyUI()
+	if player.PlayerGui:FindFirstChild("ttdmodKeyUI") then player.PlayerGui.ttdmodKeyUI:Destroy() end
+	local gui = Instance.new("ScreenGui", player:WaitForChild("PlayerGui"))
+	gui.Name = "ttdmodKeyUI"
+	local frame = Instance.new("Frame", gui)
+	frame.Size = UDim2.new(0, 250, 0, 120)
+	frame.Position = UDim2.new(0.5, -125, 0.4, 0)
+	frame.BackgroundColor3 = Color3.fromRGB(30, 30, 30)
+	local title = Instance.new("TextLabel", frame)
+	title.Size = UDim2.new(1, 0, 0, 30)
+	title.Text = "Enter Key"; title.TextScaled = true; title.BackgroundTransparency = 1
+	title.TextColor3 = Color3.fromRGB(255, 255, 255)
+	local box = Instance.new("TextBox", frame)
+	box.Size = UDim2.new(1, -20, 0, 40); box.Position = UDim2.new(0, 10, 0, 40)
+	box.PlaceholderText = "Nhập key..."; box.Text = ""; box.TextScaled = true
+	box.BackgroundColor3 = Color3.fromRGB(50, 50, 50); box.TextColor3 = Color3.fromRGB(255, 255, 255)
+	local btn = Instance.new("TextButton", frame)
+	btn.Size = UDim2.new(0.5, -15, 0, 30); btn.Position = UDim2.new(0.25, 0, 1, -35)
+	btn.Text = "Confirm"; btn.TextScaled = true
+	btn.BackgroundColor3 = Color3.fromRGB(70, 130, 180); btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+	btn.MouseButton1Click:Connect(function()
+		if box.Text == "ttdmod123" then
+			gui:Destroy()
+			createUI()
+		else
+			box.Text = ""; box.PlaceholderText = "Sai key!"
+		end
+	end)
+end
+
+-- ==== RESET GIỮ NGUYÊN ====
+player.CharacterAdded:Connect(function(char)
+	character = char
+	humanoid = character:WaitForChild("Humanoid")
+	task.wait(1)
+	createUI()
+	if noclipEnabled then setNoclip(true) end
+	if highlightEnabled then refreshHighlights() end
+end)
+
+-- ==== Lần đầu chạy → hỏi key ====
+createKeyUI()
